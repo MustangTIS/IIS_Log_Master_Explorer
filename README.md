@@ -1,6 +1,6 @@
 # IIS_Log_Master_Explorer
 
-<img src="./Assets/icon.png" alt="タスクトレイアイコン" width="300">
+<img src="./Assets/icon.png" alt="タスクトレイアイコン" width="100">
 
 Windows IIS アクセスログの JSON 変換・増分更新・ファイル走査と、タスクトレイ常駐管理（`log_manager.exe`）およびブラウザ向けコンソール（`BASE_HTML`）をまとめたツールセットです。
 
