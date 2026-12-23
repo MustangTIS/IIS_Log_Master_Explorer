@@ -1,4 +1,3 @@
-```markdown
 # IIS_Log_Master_Explorer
 
 <img src="./Assets/icon.png" alt="タスクトレイアイコン" width="100">
