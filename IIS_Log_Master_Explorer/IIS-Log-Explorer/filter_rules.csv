@@ -1,0 +1,3 @@
+﻿list_type,field,match_type,pattern,enabled,note
+exclude,cs-uri-stem,prefix,/wp-login,1,管理画面へのアクセス除外例
+exclude,cs(User-Agent),contains,SemrushBot,1,クロール負荷が高めのBot例

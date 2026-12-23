@@ -1,0 +1,230 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>IIS Log Summary Viewer</title>
+  <link id="appCss" rel="stylesheet" href="./console.css" />
+</head>
+<body>
+  <div class="container">
+    <h1>IIS Log Summary Viewer</h1>
+
+    <div class="toolbar">
+      <button id="btnReloadManifest" class="btn" type="button">manifest.json 再読込</button>
+      <button id="btnSuperReload" class="btn" type="button" title="キャッシュを破棄してJSON・表示を強制再読込します">スーパーリロード</button>
+      <label for="logSelect">対象ログ:</label>
+      <select id="logSelect"><option value="">-- 一覧未読込 --</option></select>
+      <span id="loadStatus" class="status-note">./json/manifest.json の自動取得を試行中...</span>
+    </div>
+
+    <div class="filter-bar">
+      <div class="filter-row">
+        <div class="filter-group" id="statusFilterGroup">
+          <span class="filter-label">ステータス:</span>
+          <button class="chip-btn active" data-status="all" type="button">すべて</button>
+          <button class="chip-btn" data-status="2xx" type="button">2xx</button>
+          <button class="chip-btn" data-status="3xx" type="button">3xx</button>
+          <button class="chip-btn" data-status="4xx" type="button">4xx</button>
+          <button class="chip-btn" data-status="5xx" type="button">5xx</button>
+        </div>
+
+        <div class="filter-group" id="kindFilterGroup">
+          <span class="filter-label">接続・種別:</span>
+          <button class="chip-btn active" data-kind="all" type="button">すべて</button>
+          <button class="chip-btn" data-kind="html" type="button">HTML/ページ系</button>
+          <button class="chip-btn" data-kind="php_probe" type="button">PHP・探索系</button>
+          <button class="chip-btn" data-kind="static" type="button">画像/CSS/JS/静的</button>
+        </div>
+
+        <button id="btnResetFilters" class="btn" type="button">絞り込み解除</button>
+        <span id="activeFilterNote" class="status-note">現在: 絞り込みなし</span>
+      </div>
+
+      <div class="filter-row">
+        <div class="exclude-input-wrap">
+          <div class="filter-group" id="wordModeGroup" role="group" aria-label="キーワード処理モード">
+            <button id="btnModeExclude" class="chip-btn active" data-word-mode="exclude" type="button">除外キーワード</button>
+            <button id="btnModeInclude" class="chip-btn" data-word-mode="include" type="button">絞り込み検索</button>
+          </div>
+          <input
+            type="text"
+            id="excludeWordInput"
+            class="exclude-input"
+            placeholder="例: Hetrix, UptimeRobot, .php..."
+          />
+          <button id="btnAddExcludeWord" class="btn" type="button">追加</button>
+        </div>
+        <div id="excludeTagStrip" class="tag-strip"></div>
+      </div>
+    </div>
+
+    <div class="grid-2" style="margin-bottom: 14px;">
+      <div class="box">
+        <div class="box-head">
+          <h2>ログ別 件数推移（クリックで選択）</h2>
+          <div class="legend">
+            <span><i class="dot" style="background:#4da3ff;"></i>残存</span>
+            <span><i class="dot" style="background:#64748b;"></i>除外</span>
+            <span><i class="dot" style="background:#ff6b6b;"></i>異常</span>
+          </div>
+        </div>
+        <div id="trendChart" class="chart-wrap">
+          <p style="color:#9aa5b8;margin:0;font-size:0.85rem;">manifest.json 読込後に推移グラフが表示されます。</p>
+        </div>
+      </div>
+
+      <div class="box">
+        <div class="box-head">
+          <h2>ステータス区分 ＆ Top URI</h2>
+          <span class="status-note">サマリー集計</span>
+        </div>
+        <div id="statusSummaryBar" class="status-strip"></div>
+        <div id="statusLegend" class="legend" style="margin-bottom: 12px;"></div>
+        <div id="topUriBars" class="hbar-list">
+          <p style="color:#9aa5b8;margin:0;font-size:0.85rem;">ログを選択すると Top URI バーが表示されます。</p>
+        </div>
+      </div>
+    </div>
+
+    <div class="grid-2" style="margin-bottom: 14px;">
+      <div class="box">
+        <div class="box-head">
+          <h2>ステータス種別 ドーナツグラフ</h2>
+          <span id="statusPieMeta" class="status-note">2xx / 3xx / 4xx / 5xx</span>
+        </div>
+        <div id="statusPie" class="pie-box">
+          <p style="color:#9aa5b8;margin:0;font-size:0.85rem;">データなし</p>
+        </div>
+      </div>
+
+      <div class="box">
+        <div class="box-head">
+          <h2>異常内訳 ドーナツグラフ（Status別）</h2>
+          <span id="anomPieMeta" class="status-note">anomalies 集計</span>
+        </div>
+        <div id="anomPie" class="pie-box">
+          <p style="color:#9aa5b8;margin:0;font-size:0.85rem;">データなし</p>
+        </div>
+      </div>
+    </div>
+
+    <div class="grid-2" style="margin-bottom: 14px;">
+      <div class="box">
+        <div class="box-head">
+          <h2>OS別 ドーナツグラフ（User-Agent）</h2>
+          <span id="osPieMeta" class="status-note">top_os 集計</span>
+        </div>
+        <div id="osPie" class="pie-box">
+          <p style="color:#9aa5b8;margin:0;font-size:0.85rem;">データなし</p>
+        </div>
+      </div>
+
+      <div class="box">
+        <div class="box-head">
+          <h2>ブラウザ／クライアント別 ドーナツグラフ</h2>
+          <span id="browserPieMeta" class="status-note">top_browsers 集計</span>
+        </div>
+        <div id="browserPie" class="pie-box">
+          <p style="color:#9aa5b8;margin:0;font-size:0.85rem;">データなし</p>
+        </div>
+      </div>
+    </div>
+
+    <div class="box" style="margin-bottom: 14px;">
+      <div class="box-head">
+        <h2>ログ一覧（manifest）</h2>
+        <span class="status-note">行をクリックすると詳細を切り替えます</span>
+      </div>
+      <div id="tblManifest" class="table-scroll" style="max-height: 200px;"></div>
+    </div>
+
+    <div id="meta" class="meta">ログを選択してください。</div>
+
+    <div class="cards">
+      <div class="card"><div class="label">総行数</div><div id="cTotal" class="val">-</div></div>
+      <div class="card"><div class="label">残存（フィルタ後）</div><div id="cInc" class="val">-</div></div>
+      <div class="card"><div class="label">除外件数</div><div id="cExc" class="val">-</div></div>
+      <div class="card"><div class="label">非存在・探索系ヒット</div><div id="cProbe" class="val">-</div></div>
+      <div class="card"><div class="label">異常件数（anomalies）</div><div id="cAnom" class="val">-</div></div>
+    </div>
+
+    <div class="watch-bar">
+      <h2>注目チェック（サイトマップ・探索系・ステータス監視）</h2>
+      <div id="watchGrid" class="watch-grid">
+        <div class="watch-item"><span class="mono">ログ未選択</span><span class="count zero">-</span></div>
+      </div>
+    </div>
+
+    <div class="box" style="margin-bottom: 14px;">
+      <div class="box-head">
+        <h2 id="relTitle">関連内訳（IP または URI をクリックすると正常・異常を含むアクセス内訳を表示）</h2>
+        <span id="relSub" class="status-note">未選択</span>
+      </div>
+      <div id="relBody" class="grid-3">
+        <p style="color:#9aa5b8;margin:0;">下の「URIパス別」または「クライアントIP別」の行をクリックすると、正常アクセス（200/304など）も含めた該当レコードの内訳が表示されます。</p>
+      </div>
+    </div>
+
+    <div class="grid-2">
+      <div class="box">
+        <div class="box-head">
+          <h2>URIパス別（クリックでアクセス内訳表示）</h2>
+          <input type="text" id="qUri" class="filter-input" placeholder="例: php, sitemap, robots, .env..." />
+        </div>
+        <div id="tblUri" class="table-scroll"></div>
+      </div>
+      <div class="box">
+        <div class="box-head">
+          <h2>クライアントIP別（クリックでアクセス内訳表示）</h2>
+          <input type="text" id="qIp" class="filter-input" placeholder="IPアドレスで絞り込み..." />
+        </div>
+        <div id="tblIp" class="table-scroll"></div>
+      </div>
+    </div>
+
+    <div class="box" style="margin-top: 14px;">
+      <div class="box-head">
+        <h2>訪問者・アクセス履歴（正常 200/304 も含む）</h2>
+        <input type="text" id="qVisit" class="filter-input" placeholder="IP / OS / Browser / URI / Status / UA で検索..." />
+      </div>
+      <div id="tblVisits" class="table-scroll"></div>
+    </div>
+
+    <div class="grid-2" style="margin-top: 14px;">
+      <div class="box">
+        <div class="box-head">
+          <h2>OS別 一覧</h2>
+          <input type="text" id="qOs" class="filter-input" placeholder="例: Windows, Android, Bot..." />
+        </div>
+        <div id="tblOs" class="table-scroll" style="max-height: 240px;"></div>
+      </div>
+      <div class="box">
+        <div class="box-head">
+          <h2>ブラウザ／クライアント別 一覧</h2>
+          <input type="text" id="qBrowser" class="filter-input" placeholder="例: Chrome, Edge, Vivaldi, Bot..." />
+        </div>
+        <div id="tblBrowser" class="table-scroll" style="max-height: 240px;"></div>
+      </div>
+    </div>
+
+    <div class="box" style="margin-top: 14px;">
+      <div class="box-head">
+        <h2>ステータスコード別</h2>
+        <input type="text" id="qStatus" class="filter-input" placeholder="例: 200, 404, 500..." />
+      </div>
+      <div id="tblStatus" class="table-scroll" style="max-height: 220px;"></div>
+    </div>
+
+    <div class="box" style="margin-top: 14px;">
+      <div class="box-head">
+        <h2>異常・探索ログ（anomalies）</h2>
+        <input type="text" id="qAnom" class="filter-input" placeholder="URI / IP / Method / Status で絞り込み..." />
+      </div>
+      <div id="tblAnom" class="table-scroll"></div>
+    </div>
+  </div>
+
+  <script src="./console.js"></script>
+</body>
+</html>
