@@ -1,3 +1,4 @@
+```markdown
 # IIS_Log_Master_Explorer
 
 <img src="./Assets/icon.png" alt="タスクトレイアイコン" width="100">
@@ -53,15 +54,16 @@ IIS_Log_Master_Explorer/
 
 ## 設定・`web.config` 出力の注意点
 
-* **リポジトリに静的 `web.config` は同梱しない**：出力先への `web.config` 生成は `log_manager.exe` 側の機能（`write_web_config`）で動的に行います。
-* **許可 IP の書式**：`allowed_ips` の指定は IIS 側の仕様に合わせます。`192.168.0.2~255` のような範囲表記をそのまま渡すと弾かれるため、LAN 全体なら `192.168.0.0/24`（または `ipaddress` 側での範囲判定・分割）に揃えてください。
+* **リポジトリに静的 `web.config` は同梱しない**：出力先 `web.config` の更新は `log_manager.exe` 側の機能（`write_web_config`）で行います。
+* **更新対象はキャッシュ制御のみ**：既存の `web.config` がある場合は保持しつつ、`Cache-Control`（`no-store` 系）のみをマージします。IP 制限（`<ipSecurity>`）は階層継承や委任ロックとの衝突を避けるため本ツールからは出力しません。
+* **IP アクセス制限の指定**：許可／拒否ルールの管理は IIS マネージャー（IP アドレスおよびドメインの制限）または上位レイヤー側で行ってください。
 
 ## ビルド方法
 
 ### 前提
 
 * Windows 11 / Windows Server 系環境
-* Python 3.15 系（`py` ランチャーから利用可能）および `pyinstaller`、`pystray`、`pillow`
+* Python 3.11 以上（開発環境は 3.15 系で検証、`py` ランチャーから利用可能）および `pyinstaller`、`pystray`、`pillow`
 
 ```cmd
 py -m pip install pyinstaller pystray pillow
@@ -75,6 +77,17 @@ Set-Location "<YOUR_REPO_ROOT>\Scripts\IIS-json_Changer"
 cmd /d /c build_exe.bat
 
 ```
+
+## セキュリティ・配置に関する注意
+
+本ツールは静的 HTML・JSON の生成およびキャッシュ制御（`Cache-Control`）の補助を目的としており、**アクセス制御（IP 制限・認証設定など）の自動化は行いません**。IIS の階層継承や委任ロック、ホスティング環境ごとの仕様差による誤作動を防ぐためです。
+
+* **配置場所の制限**：生成物を公開 Web 領域へそのまま配置せず、IIS 側の IP アドレス制限、認証機能、VPN、または前段プロキシによるアクセス制御下に置いてください。
+* **ログデータの取り扱い**：出力される JSON や画面表示には、送信元 IP アドレスやアクセス履歴などの機微情報が含まれる場合があります。公開範囲・保存期間・法令遵守は利用者の責任で管理してください。
+
+## 免責事項
+
+MIT ライセンスの条項に加え、本ソフトウェアおよび生成物の利用・運用によって生じたいかなる損害（情報漏洩、アクセス遮断、ログ欠損、IIS 構成エラー、業務影響等）についても、作者は一切の責任を負いません。
 
 ## 備考・ライセンス
 

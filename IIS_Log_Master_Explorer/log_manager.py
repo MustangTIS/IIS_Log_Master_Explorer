@@ -1,11 +1,13 @@
 import argparse
 import datetime
 import json
+import os
 import shutil
 import subprocess
 import sys
 import threading
 import tkinter as tk
+import xml.etree.ElementTree as ET
 from pathlib import Path
 from tkinter import filedialog, messagebox, scrolledtext, ttk
 
@@ -36,13 +38,12 @@ DEFAULT_CONFIG = {
     "auto_interval_enabled": False,
     "write_web_config": True,
     "force_no_cache": True,
-    "ip_lock_enabled": True,
-    "allowed_ips": ["127.0.0.1", "192.168.0.1"],
     "task_name": "IIS_Log_JSON_Update",
     "minimize_to_tray": True,
 }
 
 MAX_GUI_LOG_LINES = 600
+NO_STORE_VALUE = "no-store, no-cache, must-revalidate, max-age=0"
 
 
 def resolve_worker_path(stem: str) -> Path:
@@ -69,25 +70,16 @@ def load_config() -> dict:
         try:
             loaded = json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
             if isinstance(loaded, dict):
-                cfg.update(loaded)
+                for k in DEFAULT_CONFIG:
+                    if k in loaded:
+                        cfg[k] = loaded[k]
         except Exception:
             pass
-    if not isinstance(cfg.get("allowed_ips"), list):
-        cfg["allowed_ips"] = list(DEFAULT_CONFIG["allowed_ips"])
     return cfg
 
 
 def save_config(cfg: dict) -> None:
     CONFIG_PATH.write_text(json.dumps(cfg, ensure_ascii=False, indent=2), encoding="utf-8")
-
-
-def parse_ip_list(raw: str) -> list[str]:
-    tokens = []
-    for chunk in raw.replace(";", ",").replace("\n", ",").split(","):
-        ip = chunk.strip()
-        if ip and ip not in tokens:
-            tokens.append(ip)
-    return tokens
 
 
 def find_icon_file() -> Path | None:
@@ -128,41 +120,47 @@ def export_viewer_files(output_root: Path) -> list[str]:
     return exported
 
 
-def build_web_config_xml(force_no_cache: bool, ip_lock_enabled: bool, allowed_ips: list[str]) -> str:
-    sections = []
+def _ensure_child(parent: ET.Element, tag: str) -> ET.Element:
+    child = parent.find(tag)
+    if child is None:
+        child = ET.SubElement(parent, tag)
+    return child
+
+
+def merge_cache_control_into_web_config(existing_xml: str | None, force_no_cache: bool) -> str:
+    root: ET.Element | None = None
+    if existing_xml and existing_xml.strip():
+        try:
+            parsed = ET.fromstring(existing_xml)
+            if parsed.tag == "configuration":
+                root = parsed
+        except ET.ParseError:
+            root = None
+
+    if root is None:
+        root = ET.Element("configuration")
+
+    web_server = _ensure_child(root, "system.webServer")
 
     if force_no_cache:
-        sections.append(
-            "        <httpProtocol>\n"
-            "          <customHeaders>\n"
-            '            <remove name="Cache-Control" />\n'
-            '            <add name="Cache-Control" value="no-store, no-cache, must-revalidate, max-age=0" />\n'
-            "          </customHeaders>\n"
-            "        </httpProtocol>"
+        http_proto = _ensure_child(web_server, "httpProtocol")
+        custom_headers = _ensure_child(http_proto, "customHeaders")
+
+        for elem in list(custom_headers):
+            if elem.tag in ("remove", "add") and elem.attrib.get("name") == "Cache-Control":
+                custom_headers.remove(elem)
+
+        ET.SubElement(custom_headers, "remove", {"name": "Cache-Control"})
+        ET.SubElement(
+            custom_headers,
+            "add",
+            {"name": "Cache-Control", "value": NO_STORE_VALUE},
         )
 
-    if ip_lock_enabled and allowed_ips:
-        adds = "\n".join(
-            f'            <add ipAddress="{ip}" allowed="true" />' for ip in allowed_ips
-        )
-        sections.append(
-            "        <security>\n"
-            '          <ipSecurity allowUnlisted="false" denyAction="Forbidden">\n'
-            "            <clear />\n"
-            f"{adds}\n"
-            "          </ipSecurity>\n"
-            "        </security>"
-        )
-
-    body = "\n".join(sections)
-    return (
-        '<?xml version="1.0" encoding="UTF-8"?>\n'
-        "<configuration>\n"
-        "  <system.webServer>\n"
-        f"{body}\n"
-        "  </system.webServer>\n"
-        "</configuration>\n"
-    )
+    if hasattr(ET, "indent"):
+        ET.indent(root, space="  ")
+    xml_body = ET.tostring(root, encoding="unicode")
+    return f'<?xml version="1.0" encoding="UTF-8"?>\n{xml_body}\n'
 
 
 def write_web_config(cfg: dict) -> Path:
@@ -170,16 +168,23 @@ def write_web_config(cfg: dict) -> Path:
     out_root.mkdir(parents=True, exist_ok=True)
     cfg_path = out_root / "web.config"
 
+    existing_text: str | None = None
     if cfg_path.exists():
         stamp = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
         shutil.copy2(cfg_path, out_root / f"web.config.{stamp}.bak")
+        try:
+            existing_text = cfg_path.read_text(encoding="utf-8-sig")
+        except Exception:
+            existing_text = None
 
-    xml = build_web_config_xml(
+    xml = merge_cache_control_into_web_config(
+        existing_xml=existing_text,
         force_no_cache=bool(cfg.get("force_no_cache", True)),
-        ip_lock_enabled=bool(cfg.get("ip_lock_enabled", False)),
-        allowed_ips=cfg.get("allowed_ips", []),
     )
-    cfg_path.write_text(xml, encoding="utf-8")
+
+    tmp_path = out_root / f".web.config.{os.getpid()}.tmp"
+    tmp_path.write_text(xml, encoding="utf-8")
+    os.replace(tmp_path, cfg_path)
     return cfg_path
 
 
@@ -397,32 +402,26 @@ class ManagerApp:
         self.var_incremental = tk.BooleanVar()
         self.var_write_web_cfg = tk.BooleanVar()
         self.var_force_no_cache = tk.BooleanVar()
-        self.var_ip_lock = tk.BooleanVar()
         self.var_minimize_to_tray = tk.BooleanVar()
         self.var_auto_interval = tk.BooleanVar()
         self.var_interval = tk.StringVar()
-        self.var_allowed_ips = tk.StringVar()
         self.var_task_name = tk.StringVar()
 
         ttk.Checkbutton(opts_box, text="増分変換", variable=self.var_incremental).grid(row=0, column=0, sticky="w")
         ttk.Checkbutton(opts_box, text="web.config出力", variable=self.var_write_web_cfg).grid(row=0, column=1, sticky="w")
         ttk.Checkbutton(opts_box, text="強制最新(no-store)", variable=self.var_force_no_cache).grid(row=0, column=2, sticky="w")
-        ttk.Checkbutton(opts_box, text="IPロック有効", variable=self.var_ip_lock).grid(row=0, column=3, sticky="w")
-        ttk.Checkbutton(opts_box, text="閉じる時トレイ収納", variable=self.var_minimize_to_tray).grid(row=0, column=4, sticky="w")
+        ttk.Checkbutton(opts_box, text="閉じる時トレイ収納", variable=self.var_minimize_to_tray).grid(row=0, column=3, sticky="w")
 
-        ttk.Label(opts_box, text="許可IP(カンマ区切り):").grid(row=1, column=0, sticky="w", pady=(6, 0))
-        ttk.Entry(opts_box, textvariable=self.var_allowed_ips, width=48).grid(row=1, column=1, columnspan=4, sticky="ew", pady=(6, 0))
-
-        ttk.Label(opts_box, text="更新間隔(分):").grid(row=2, column=0, sticky="w", pady=(6, 0))
-        ttk.Entry(opts_box, textvariable=self.var_interval, width=10).grid(row=2, column=1, sticky="w", pady=(6, 0))
+        ttk.Label(opts_box, text="更新間隔(分):").grid(row=1, column=0, sticky="w", pady=(6, 0))
+        ttk.Entry(opts_box, textvariable=self.var_interval, width=10).grid(row=1, column=1, sticky="w", pady=(6, 0))
         ttk.Checkbutton(
             opts_box,
             text="アプリ内自動実行",
             variable=self.var_auto_interval,
             command=self._schedule_auto_timer,
-        ).grid(row=2, column=2, sticky="w", pady=(6, 0))
-        ttk.Label(opts_box, text="タスク名:").grid(row=2, column=3, sticky="e", pady=(6, 0))
-        ttk.Entry(opts_box, textvariable=self.var_task_name, width=24).grid(row=2, column=4, sticky="w", pady=(6, 0))
+        ).grid(row=1, column=2, sticky="w", pady=(6, 0))
+        ttk.Label(opts_box, text="タスク名:").grid(row=1, column=3, sticky="e", pady=(6, 0))
+        ttk.Entry(opts_box, textvariable=self.var_task_name, width=24).grid(row=1, column=4, sticky="w", pady=(6, 0))
         opts_box.columnconfigure(1, weight=1)
 
         btn_row = ttk.Frame(frm)
@@ -464,10 +463,8 @@ class ManagerApp:
         self.var_incremental.set(bool(self.cfg.get("incremental", True)))
         self.var_write_web_cfg.set(bool(self.cfg.get("write_web_config", True)))
         self.var_force_no_cache.set(bool(self.cfg.get("force_no_cache", True)))
-        self.var_ip_lock.set(bool(self.cfg.get("ip_lock_enabled", False)))
         self.var_minimize_to_tray.set(bool(self.cfg.get("minimize_to_tray", True)))
         self.var_auto_interval.set(bool(self.cfg.get("auto_interval_enabled", False)))
-        self.var_allowed_ips.set(", ".join(self.cfg.get("allowed_ips", [])))
         self.var_interval.set(str(self.cfg.get("interval_minutes", 60)))
         self.var_task_name.set(str(self.cfg.get("task_name", "IIS_Log_JSON_Update")))
 
@@ -486,9 +483,7 @@ class ManagerApp:
             "auto_interval_enabled": bool(self.var_auto_interval.get()),
             "write_web_config": bool(self.var_write_web_cfg.get()),
             "force_no_cache": bool(self.var_force_no_cache.get()),
-            "ip_lock_enabled": bool(self.var_ip_lock.get()),
             "minimize_to_tray": bool(self.var_minimize_to_tray.get()),
-            "allowed_ips": parse_ip_list(self.var_allowed_ips.get()),
             "task_name": self.var_task_name.get().strip() or "IIS_Log_JSON_Update",
         }
         self.cfg = cfg
