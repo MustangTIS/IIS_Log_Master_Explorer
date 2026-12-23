@@ -33,6 +33,7 @@ DEFAULT_CONFIG = {
     "state_file": str(STATE_DIR / "log_state.json"),
     "incremental": True,
     "interval_minutes": 60,
+    "auto_interval_enabled": False,
     "write_web_config": True,
     "force_no_cache": True,
     "ip_lock_enabled": True,
@@ -294,6 +295,7 @@ class ManagerApp:
         self.tray_icon: pystray.Icon | None = None
         self._tk_icon = None
         self._is_quitting = False
+        self._auto_timer_id: str | None = None
 
         self._build_ui()
         self._apply_window_icon()
@@ -302,6 +304,7 @@ class ManagerApp:
 
         self.root.protocol("WM_DELETE_WINDOW", self.on_close_button)
         self._init_tray()
+        self._schedule_auto_timer()
 
     def _apply_window_icon(self) -> None:
         icon_path = find_icon_file()
@@ -349,10 +352,19 @@ class ManagerApp:
         self.root.lift()
         self.root.focus_force()
 
+    def _cancel_auto_timer(self) -> None:
+        if self._auto_timer_id is not None:
+            try:
+                self.root.after_cancel(self._auto_timer_id)
+            except Exception:
+                pass
+            self._auto_timer_id = None
+
     def quit_app(self) -> None:
         if self._is_quitting:
             return
         self._is_quitting = True
+        self._cancel_auto_timer()
         try:
             save_config(self._collect_config())
         except Exception:
@@ -387,6 +399,7 @@ class ManagerApp:
         self.var_force_no_cache = tk.BooleanVar()
         self.var_ip_lock = tk.BooleanVar()
         self.var_minimize_to_tray = tk.BooleanVar()
+        self.var_auto_interval = tk.BooleanVar()
         self.var_interval = tk.StringVar()
         self.var_allowed_ips = tk.StringVar()
         self.var_task_name = tk.StringVar()
@@ -402,8 +415,14 @@ class ManagerApp:
 
         ttk.Label(opts_box, text="更新間隔(分):").grid(row=2, column=0, sticky="w", pady=(6, 0))
         ttk.Entry(opts_box, textvariable=self.var_interval, width=10).grid(row=2, column=1, sticky="w", pady=(6, 0))
-        ttk.Label(opts_box, text="タスク名:").grid(row=2, column=2, sticky="e", pady=(6, 0))
-        ttk.Entry(opts_box, textvariable=self.var_task_name, width=24).grid(row=2, column=3, columnspan=2, sticky="w", pady=(6, 0))
+        ttk.Checkbutton(
+            opts_box,
+            text="アプリ内自動実行",
+            variable=self.var_auto_interval,
+            command=self._schedule_auto_timer,
+        ).grid(row=2, column=2, sticky="w", pady=(6, 0))
+        ttk.Label(opts_box, text="タスク名:").grid(row=2, column=3, sticky="e", pady=(6, 0))
+        ttk.Entry(opts_box, textvariable=self.var_task_name, width=24).grid(row=2, column=4, sticky="w", pady=(6, 0))
         opts_box.columnconfigure(1, weight=1)
 
         btn_row = ttk.Frame(frm)
@@ -447,6 +466,7 @@ class ManagerApp:
         self.var_force_no_cache.set(bool(self.cfg.get("force_no_cache", True)))
         self.var_ip_lock.set(bool(self.cfg.get("ip_lock_enabled", False)))
         self.var_minimize_to_tray.set(bool(self.cfg.get("minimize_to_tray", True)))
+        self.var_auto_interval.set(bool(self.cfg.get("auto_interval_enabled", False)))
         self.var_allowed_ips.set(", ".join(self.cfg.get("allowed_ips", [])))
         self.var_interval.set(str(self.cfg.get("interval_minutes", 60)))
         self.var_task_name.set(str(self.cfg.get("task_name", "IIS_Log_JSON_Update")))
@@ -463,6 +483,7 @@ class ManagerApp:
             "state_file": self.cfg.get("state_file") or str(STATE_DIR / "log_state.json"),
             "incremental": bool(self.var_incremental.get()),
             "interval_minutes": interval,
+            "auto_interval_enabled": bool(self.var_auto_interval.get()),
             "write_web_config": bool(self.var_write_web_cfg.get()),
             "force_no_cache": bool(self.var_force_no_cache.get()),
             "ip_lock_enabled": bool(self.var_ip_lock.get()),
@@ -503,6 +524,7 @@ class ManagerApp:
     def on_save_config(self) -> None:
         cfg = self._collect_config()
         save_config(cfg)
+        self._schedule_auto_timer()
         self.lbl_status.configure(text=f"設定を保存しました: {CONFIG_PATH}")
 
     def on_export_html(self) -> None:
@@ -544,11 +566,35 @@ class ManagerApp:
             def finish() -> None:
                 self._refresh_log_preview()
                 self._set_busy(False)
+                self._schedule_auto_timer()
                 self.lbl_status.configure(text=f"完了 (exit_code={rc}) / ログ: {log_file.name}")
 
             self.root.after(0, finish)
 
         threading.Thread(target=worker, daemon=True).start()
+
+    def _schedule_auto_timer(self) -> None:
+        self._cancel_auto_timer()
+        if self._is_quitting:
+            return
+
+        cfg = self._collect_config()
+        if not cfg.get("auto_interval_enabled", False):
+            return
+
+        interval_ms = max(1, int(cfg.get("interval_minutes") or 60)) * 60 * 1000
+        self._auto_timer_id = self.root.after(interval_ms, self._on_auto_timer_tick)
+
+    def _on_auto_timer_tick(self) -> None:
+        self._auto_timer_id = None
+        if self._is_quitting:
+            return
+        if not self.worker_running:
+            stamp = datetime.datetime.now().strftime("%H:%M:%S")
+            self._append_log_lines([f"[{stamp}] 自動更新タイマー発火\n"])
+            self.on_run_once()
+        else:
+            self._schedule_auto_timer()
 
 
 def main() -> int:
