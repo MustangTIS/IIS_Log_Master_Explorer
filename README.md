@@ -6,6 +6,9 @@ Windows IIS アクセスログの JSON 変換・増分更新・ファイル走�
 
 > **配布物（ビルド済み ZIP）**：[GitHub Releases](https://github.com/MustangTIS/IIS_Log_Master_Explorer/releases) の最新リリースから `IIS_Log_Master_Explorer_v1.0.0.zip` をダウンロードしてください。
 
+*マニュアル*：[note記事](https://note.com/mustang_tis/m/m8c203feb221f)
+
+
 ![ログ集計ダッシュボード](./Assets/dashboard-chart.jpg)
 
 ## 主な構成
