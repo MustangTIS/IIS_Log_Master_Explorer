@@ -411,7 +411,7 @@ def parse_w3c_log(log_path: str, rules: list[dict], existing_paths: set[str]) ->
             }
             visits.append(visit_item)
 
-            if is_err and len(anomalies) < 200:
+            if is_err:
                 anomalies.append({
                     "line": line_no,
                     "date": dt_jst,
